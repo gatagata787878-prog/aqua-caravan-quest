@@ -373,3 +373,15 @@ input[type=password]:focus{border-color:var(--aqua);box-shadow:0 0 0 3px rgba(34
   .tab svg{width:19px;height:19px}
   .tab .bdg{margin-right:-18px;min-width:14px;height:14px;font-size:8px}
 }
+
+/* ===== 経営ダッシュボード ===== */
+.mbars{display:flex;align-items:flex-end;gap:4px;height:110px;margin-top:6px;
+  padding:8px 4px 0;background:rgba(2,9,20,.35);border-radius:10px;border:1px solid var(--line)}
+.mb2{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;min-width:0}
+.mb2>i{display:block;width:72%;min-height:2px;border-radius:3px 3px 0 0;
+  background:linear-gradient(180deg,#22d3ee,#2563eb);box-shadow:0 0 8px rgba(34,211,238,.25)}
+.mb2>span{font-size:8.5px;color:var(--dim2);margin-top:4px;white-space:nowrap}
+@media(max-width:520px){ .mb2>span{font-size:7.5px} .mbars{height:92px} }
+.kv span .tiny{margin-left:6px}
+input[type=date]{color-scheme:dark}
+input[type=file]{font-size:12px;color:var(--dim)}
