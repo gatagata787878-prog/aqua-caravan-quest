@@ -66,6 +66,8 @@ function icon(n){
     admin:'M12 2 3 6v6c0 5 3.8 9.3 9 10 5.2-.7 9-5 9-10V6zM9.5 12.5l1.8 1.8 3.4-3.6',
     lib:'M4 4h7v16H4zM13 4h7v16h-7zM6.5 8h2M15.5 8h2',
     gm:'M4 6h6v5H4zM14 6h6v5h-6zM4 13h6v5H4zM14 13h6v5h-6z',
+    biz:'M4 19V9M10 19V5M16 19v-7M22 19H2',
+    more:'M5 12h.01M12 12h.01M19 12h.01',
     sheet:'M4 4h16v16H4zM4 9h16M4 14h16M10 4v16'
   };
   return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="'+P[n]+'"/></svg>';
@@ -164,10 +166,50 @@ function poolUsage(){
   const active=St.staff.filter(s=>s.active!==false && s.payTarget!==false);
   const allowance = active.reduce((s,x)=>s+allowanceOf(x.id),0)*12;
   const per=curPeriod();
-  const bonus = per? active.reduce((s,x)=>s+evaluate(x.id,per.id).amount,0)*2 : 0;
+  const bonus = per? payAdjust(per.id).total*2 : 0;
   const spot = St.reports.filter(r=>r.stage>=5 && r.status==='approved').length *
                ((c.spot||{}).recoveryStandardized||0);
   return {pool, allowance, bonus, spot, used:allowance+bonus+spot, rest:pool-(allowance+bonus+spot)};
+}
+
+/* --- 原資と個人支給額の整合：超えるときは全員に同じ調整係数 --- */
+function bonusCap(per){
+  const c=St.M.config||{}; const pc=c.pool||{};
+  const share=(per&&per.poolShare!=null)?+per.poolShare:(pc.periodShare==null?0.5:+pc.periodShare);
+  // 利益連動は管理者が明示的に有効にしたときだけ使います（初期は育成予算基準）
+  if(window.Keiei && pc.linkProfit===true){
+    try{ const p=Keiei.pool();
+      if(p && p.amountApproved>0)
+        return {cap:Math.round(p.amountApproved*share), src:'profit',
+          label:'利益連動原資 '+yen(p.amountApproved)+' × この期の配分 '+Math.round(share*100)+'％'};
+      if(p && p.amountApproved===0 && (p.mode||'')!=='trial')
+        return {cap:0, src:'profit', label:'利益が最低ラインに届いていないため、利益連動の原資は0円です'};
+    }catch(e){}
+  }
+  const pool=+pc.annual||0;
+  const act=St.staff.filter(s=>s.active!==false&&s.payTarget!==false);
+  const allowance=act.reduce((s,x)=>s+allowanceOf(x.id),0)*12;
+  const spot=St.reports.filter(r=>r.stage>=5&&r.status==='approved').length*((c.spot||{}).recoveryStandardized||0);
+  const left=Math.max(0,pool-allowance-spot);
+  return {cap:Math.round(left*share), src:'budget',
+    label:'育成予算 '+yen(pool)+' − 役割手当 '+yen(allowance)+' − スポット '+yen(spot)+' の残りを期で配分'};
+}
+function payAdjust(periodId){
+  const pc=(St.M.config||{}).pool||{};
+  const per=periodId?St.periods.find(p=>p.id===periodId):curPeriod();
+  const act=St.staff.filter(s=>s.active!==false&&s.payTarget!==false);
+  const base=per?act.map(s=>({s,e:evaluate(s.id,per.id)})):[];
+  const raw=base.reduce((a,b)=>a+b.e.amount,0);
+  const cp=per?bonusCap(per):{cap:0,src:'',label:''};
+  let coef=1,on=false;
+  if(pc.autoAdjust!==false && raw>0 && cp.cap>=0 && raw>cp.cap){ coef=cp.cap/raw; on=true; }
+  const rows=base.map(r=>({s:r.s,e:r.e,amount:Math.floor(r.e.amount*coef/100)*100}));
+  return {per,rows,raw,cap:cp.cap,capLabel:cp.label,capSrc:cp.src,coef,on,
+          total:rows.reduce((a,b)=>a+b.amount,0)};
+}
+function payFinal(sid,periodId){
+  const a=payAdjust(periodId); const f=a.rows.find(r=>r.s.id===sid);
+  return {coef:a.coef,on:a.on,amount:f?f.amount:0,raw:f?f.e.amount:0,cap:a.cap,capLabel:a.capLabel};
 }
 
 /* ============ データ層（Store 経由：local / cloud 共通） ============ */
@@ -401,14 +443,19 @@ function pendingCount(){ return St.apps.filter(a=>a.status==='pending').length
 function render(){
   if(St.locked) return renderLock();
   const c=St.M.config||{};
-  const tabs=TABS.concat(St.isAdmin?[{k:'gm',n:'GM',i:'gm'},{k:'admin',n:'管理',i:'admin'}]:[]);
+  const keieiOn = window.Keiei && (St.isAdmin || (((St.M.config||{}).keiei||{}).openToStaff!==false));
+  const extra = (keieiOn?[{k:'keiei',n:'経営',i:'biz'}]:[])
+    .concat(St.isAdmin?[{k:'gm',n:'GM',i:'gm'},{k:'admin',n:'管理',i:'admin'}]:[]);
+  const tabs=TABS.concat(extra);
   const nav=tabs.map(t=>{
     const b=((t.k==='admin'||t.k==='gm')&&pendingCount())?'<span class="bdg">'+pendingCount()+'</span>':'';
     return '<div class="snav'+(St.tab===t.k?' on':'')+'" data-tab="'+t.k+'">'+icon(t.i)+'<span>'+t.n+'</span>'+b+'</div>';
   }).join('');
-  const tabbar=tabs.slice(0,7).map(t=>{
-    const b=((t.k==='admin'||t.k==='gm')&&pendingCount())?'<span class="bdg">'+pendingCount()+'</span>':'';
-    return '<div class="tab'+(St.tab===t.k?' on':'')+'" data-tab="'+t.k+'">'+icon(t.i)+'<span>'+t.n+'</span>'+b+'</div>';
+  const barTabs = TABS.concat(extra.length?[{k:'__more',n:'その他',i:'more'}]:[]);
+  const tabbar=barTabs.map(t=>{
+    const b=(t.k==='__more'&&pendingCount())?'<span class="bdg">'+pendingCount()+'</span>':'';
+    const on = t.k==='__more' ? extra.some(x=>x.k===St.tab) : St.tab===t.k;
+    return '<div class="tab'+(on?' on':'')+'" data-tab="'+t.k+'">'+icon(t.i)+'<span>'+t.n+'</span>'+b+'</div>';
   }).join('');
   const modeOfficial=(c.mode==='official');
   $('#app').innerHTML=
@@ -426,7 +473,9 @@ function render(){
     '<main id="view"></main>'+
   '</div></div>'+
   '<div class="tabbar">'+tabbar+'</div>';
-  $$('[data-tab]').forEach(e=>e.onclick=()=>{ St.tab=e.dataset.tab; render(); window.scrollTo(0,0); });
+  $$('[data-tab]').forEach(e=>e.onclick=()=>{
+    if(e.dataset.tab==='__more') return openMore(extra);
+    St.tab=e.dataset.tab; render(); window.scrollTo(0,0); });
   const so=$('#signout');
   if(so) so.onclick=async()=>{ await Store.signOut(); location.reload(); };
   const v=$('#view');
@@ -435,8 +484,21 @@ function render(){
   else if(St.tab==='quests') viewQuests(v);
   else if(St.tab==='report') viewReport(v);
   else if(St.tab==='mypage') viewMypage(v);
+  else if(St.tab==='keiei'){ if(window.Keiei) Keiei.view(v); else v.innerHTML='<div class="card"><div class="empty">経営管理モジュールが読み込まれていません</div></div>'; }
   else if(St.tab==='gm') viewGM(v);
   else if(St.tab==='admin') viewAdmin(v);
+}
+
+function openMore(extra){
+  const body='<div class="grid">'+extra.map(t=>
+    '<button class="card tight" data-more="'+t.k+'" style="text-align:left;cursor:pointer;display:flex;'+
+    'align-items:center;gap:11px">'+icon(t.i)+'<b style="font-size:14px">'+esc(t.n)+'</b>'+
+    ((t.k==='admin'||t.k==='gm')&&pendingCount()?'<span class="bdg" style="margin-left:auto">'+pendingCount()+'</span>':'')+
+    '</button>').join('')+'</div>';
+  openModal('MENU','その他の画面',body,root=>{
+    $$('[data-more]',root).forEach(b=>b.onclick=()=>{
+      St.tab=b.dataset.more; closeModal(); render(); window.scrollTo(0,0); });
+  });
 }
 
 /* ============ PINロック ============ */
@@ -528,6 +590,7 @@ function viewHome(v){
       '<div class="eyebrow">SKILL TREE</div><div style="font-weight:800;font-size:14px;margin:3px 0">スキルを認定申請</div>'+
       '<div class="tiny">'+St.M.skills.length+'項目のスキルマスター。自己評価を出すと評価者が実技確認します。</div></button>'+
   '</div>'+
+  (window.Keiei? Keiei.homeCard() : '')+
   sixKeysCard()+
   '<div class="tiny" style="margin-top:14px;text-align:center">'+
     (c.mode==='official'?'正式運用モードです。':'試験評価モードです。XP・BP・賞与試算はすべて仮の数値であり、正式な報酬・職位・権限には連動しません。')+
@@ -1056,6 +1119,8 @@ function bonusCard(sid,per,ev){
   if(!ev) return '<div class="sect">ボーナス試算</div><div class="card"><div class="empty">評価期間が設定されていません</div></div>';
   const c=St.M.config||{};
   const allowance=allowanceOf(sid);
+  const pf=payFinal(sid,per.id);
+  const payAmt=pf.on?pf.amount:ev.amount;
   return '<div class="sect">半期評価とボーナス試算</div>'+
    '<div class="card"><div class="hd"><div><div class="eyebrow">'+esc(per.name)+'</div><h2>5つの柱</h2></div></div>'+
    ev.rows.map(r=>'<div class="bfield"><div class="lb">'+esc(r.label)+
@@ -1064,19 +1129,26 @@ function bonusCard(sid,per,ev){
      '<b style="font-size:15px;color:'+(r.score>=100?'#6ee7b7':r.score>=70?'#fcd34d':'#9fb6d4')+'">'+r.score+'</b></div>').join('')+
    '<div class="row" style="margin-top:13px;align-items:flex-end">'+
      '<div style="flex:1"><div class="tiny">総合評価</div><div class="bigmoney" style="font-size:28px">'+ev.total+'<span style="font-size:14px">点</span></div></div>'+
-     '<div style="text-align:right"><div class="tiny">ボーナス試算額（仮）</div><div class="bigmoney">'+yen(ev.amount)+'</div></div></div>'+
+     '<div style="text-align:right"><div class="tiny">ボーナス試算額（仮）</div><div class="bigmoney">'+yen(pf.on?pf.amount:ev.amount)+'</div></div></div>'+
+   (pf.on?'<div class="card tight" style="margin-top:10px;border-color:rgba(252,211,77,.35)">'+
+     '<b style="font-size:12.5px;color:#fcd34d">原資に合わせた調整が入っています</b>'+
+     '<div class="tiny" style="margin-top:4px">評価どおりの試算は '+yen(ev.raw||ev.amount)+' ですが、'+
+     'この期に使える原資 '+yen(pf.cap)+' に収めるため、全員に同じ係数 '+pf.coef.toFixed(3)+' 倍をかけています。'+
+     '誰かの点数が上がって他の人が下がる仕組みではありません。</div>'+
+     '<div class="tiny" style="margin-top:4px;opacity:.75">'+esc(pf.capLabel||'')+'</div></div>':'')+
    '<div class="kv"><span>標準支給額（ランク基準）</span><b>'+yen(ev.std)+'</b></div>'+
    '<div class="kv"><span>業績による支給調整係数</span><b>'+ev.coef.toFixed(2)+' 倍</b></div>'+
    '<div class="kv"><span>対象勤務・担当割合</span><b>'+Math.round(ev.ratio*100)+'％</b></div>'+
    '<div class="kv"><span>役割手当（月額・ランク連動）</span><b>'+yen(allowance)+' / 月</b></div>'+
-   '<div class="kv"><span>年間換算（手当12ヶ月＋賞与2回）</span><b>'+yen(allowance*12+ev.amount*2)+'</b></div>'+
+   '<div class="kv"><span>年間換算（手当12ヶ月＋賞与2回）</span><b>'+yen(allowance*12+payAmt*2)+'</b></div>'+
    '<div class="tiny" style="margin-top:9px">全数値は制度設計のための仮設定です。正式な賞与額・算定式ではありません。'+
    '原資は'+esc((c.pool||{}).label||'')+' '+yen((c.pool||{}).annual||0)+'（年）を前提にしています。</div></div>';
 }
 
 /* ============ 管理者モード ============ */
 const ATABS=[['approve','承認待ち'],['org','組織の育成状況'],['staff','スタッフ'],['master','マスター編集'],
-             ['bonus','評価・賞与'],['pool','報酬原資'],['sheets','シート連携'],['data','データ'],['log','操作履歴']];
+             ['bonus','評価・賞与'],['pool','報酬原資'],['keiei','経営管理'],['sheets','シート連携'],
+             ['data','データ'],['log','操作履歴']];
 function viewAdmin(v){
   v.innerHTML='<div class="subnav">'+ATABS.map(([k,n])=>{
     const b=(k==='approve'&&pendingCount())?' ('+pendingCount()+')':'';
@@ -1084,6 +1156,7 @@ function viewAdmin(v){
   $$('[data-at]').forEach(b=>b.onclick=()=>{St.adminTab=b.dataset.at;viewAdmin(v);});
   const ab=$('#ab');
   ({approve:adApprove,org:adOrg,staff:adStaff,master:adMaster,bonus:adBonus,pool:adPool,
+    keiei:(e)=>window.Keiei?Keiei.admin(e):e.innerHTML='<div class="card"><div class="empty">未読込</div></div>',
     sheets:adSheets,data:adData,log:adLog}[St.adminTab]||adApprove)(ab);
 }
 
@@ -1550,8 +1623,11 @@ function editManual(m){
 function adBonus(h){
   const per=curPeriod();
   const act=St.staff.filter(s=>s.active!==false);
-  const rows=per?act.map(s=>({s,e:evaluate(s.id,per.id)})):[];
-  const total=rows.reduce((a,b)=>a+b.e.amount,0);
+  const adjB=payAdjust(per?per.id:null);
+  const rows=per?act.map(s=>({s,e:evaluate(s.id,per.id),
+      amount:(adjB.rows.find(r=>r.s.id===s.id)||{}).amount}))
+    .map(r=>(r.amount==null?Object.assign(r,{amount:r.e.amount}):r)):[];
+  const total=rows.reduce((a,b)=>a+b.amount,0);
   h.innerHTML=
    '<div class="card"><div class="hd"><div><div class="eyebrow">PERIOD</div><h2>評価期間</h2></div>'+
     '<div class="spacer" style="flex:1"></div><button class="btn sm" id="peradd">＋期間を追加</button></div>'+
@@ -1567,14 +1643,18 @@ function adBonus(h){
     '<div class="spacer" style="flex:1"></div><button class="btn sm" id="bexp">CSV書出</button></div>'+
    (rows.length?'<div class="scroll"><table><tr><th>スタッフ</th>'+
      BPCAT.map(k=>'<th>'+esc(((St.M.config||{}).catLabels||{})[k]||k).slice(0,6)+'</th>').join('')+
-     '<th>総合</th><th>標準額</th><th>試算額</th></tr>'+
+     '<th>総合</th><th>標準額</th><th>'+(adjB.on?'調整後':'試算額')+'</th></tr>'+
     rows.map(r=>'<tr><td><b>'+esc(r.s.name)+'</b></td>'+
       r.e.rows.map(x=>'<td>'+x.score+'</td>').join('')+
       '<td><b>'+r.e.total+'</b></td><td>'+yen(r.e.std)+'</td>'+
-      '<td style="color:var(--gold);font-weight:800">'+yen(r.e.amount)+'</td></tr>').join('')+
+      '<td style="color:var(--gold);font-weight:800">'+yen(r.amount)+'</td></tr>').join('')+
     '<tr><td colspan="'+(BPCAT.length+3)+'" style="text-align:right">合計</td>'+
     '<td style="color:var(--gold);font-weight:900">'+yen(total)+'</td></tr>'+
     '</table></div>':'<div class="empty">評価期間を作成してください</div>')+
+   (adjB.on?'<div class="card tight" style="margin-top:10px;border-color:rgba(252,211,77,.35)">'+
+     '<b style="font-size:12.5px;color:#fcd34d">原資調整係数 '+adjB.coef.toFixed(3)+' 倍を全員に適用中</b>'+
+     '<div class="tiny" style="margin-top:4px">評価どおりの合計 '+yen(adjB.raw)+' → 原資 '+yen(adjB.cap)+' に収めました。'+
+     esc(adjB.capLabel||'')+'</div></div>':'')+
    '<div class="tiny" style="margin-top:9px">試算額＝標準支給額 × 総合評価 ÷ 100 × 業績係数 × 対象勤務割合。'+
    '全数値は制度設計のための仮設定であり、正式な賞与額・算定式ではありません。確定・支給には会社の正式承認が必要です。</div></div>';
   $('#peradd').onclick=async()=>{
@@ -1596,7 +1676,7 @@ function adBonus(h){
     const o={staff:r.s.name,rankS:r.s.rankS||'',rankM:r.s.rankM||''};
     r.e.rows.forEach(x=>{o[x.k+'_target']=x.target;o[x.k+'_got']=x.got;o[x.k+'_score']=x.score;});
     o.total=r.e.total; o.std=r.e.std; o.coef=r.e.coef; o.ratio=r.e.ratio;
-    o.allowanceMonthly=allowanceOf(r.s.id); o.bonus=r.e.amount; return o;
+    o.allowanceMonthly=allowanceOf(r.s.id); o.bonus=(r.amount==null?r.e.amount:r.amount); return o;
   })));
 }
 
@@ -1619,16 +1699,25 @@ function adPool(h){
      '<span><i style="background:#22d3ee"></i>半期賞与×2 '+yen(u.bonus)+'</span>'+
      '<span><i style="background:#f5c04a"></i>スポット '+yen(u.spot)+'</span></div>'+
    '<div class="fld" style="margin-top:14px"><label class="fl">年間原資（円）</label><input type="number" id="poolv" value="'+(p.annual||0)+'"></div>'+
-   '<button class="btn pri sm" id="poolsave">保存する</button></div>'+
+   '<div class="row"><div class="fld" style="flex:1"><label class="fl">1期あたりの配分率（％）</label>'+
+     '<input type="number" id="poolshare" value="'+(p.periodShare==null?50:Math.round(p.periodShare*100))+'"></div>'+
+     '<div class="fld" style="flex:1"><label class="fl">原資を超えたとき</label>'+
+     '<select id="pooladj"><option value="1"'+(p.autoAdjust!==false?' selected':'')+'>全員に同じ係数をかけて収める</option>'+
+     '<option value="0"'+(p.autoAdjust===false?' selected':'')+'>調整しない（超過を表示するだけ）</option></select></div></div>'+
+   '<div class="fld"><label class="fl">原資の決め方</label>'+
+     '<select id="poollink"><option value="0"'+(p.linkProfit!==true?' selected':'')+'>育成予算から（手当・スポットを差し引いた残り）</option>'+
+     '<option value="1"'+(p.linkProfit===true?' selected':'')+'>利益連動（経営管理の原資を使う／正式制度の承認後）</option></select></div>'+
+   '<div class="tiny">いま適用されている上限：<b>'+yen(bonusCap(curPeriod()).cap)+'</b>（'+esc(bonusCap(curPeriod()).label)+'）</div>'+
+   '<button class="btn pri sm" id="poolsave" style="margin-top:11px">保存する</button></div>'+
 
    poolModelCard()+
    '<div class="card" style="margin-top:12px"><div class="hd"><div><div class="eyebrow">PER STAFF</div><h2>スタッフ別の年間報酬（仮）</h2></div></div>'+
    '<div class="scroll"><table><tr><th>スタッフ</th><th>ランク</th><th>役割手当/月</th><th>手当 年間</th><th>賞与 1回</th><th>年間合計</th></tr>'+
-   act.map(s=>{ const per=curPeriod(); const e=per?evaluate(s.id,per.id):{amount:0};
-     const a=allowanceOf(s.id);
+   act.map(s=>{ const per=curPeriod(); const pf=per?payFinal(s.id,per.id):{amount:0,on:false};
+     const amt=pf.amount||0; const a=allowanceOf(s.id);
      return '<tr><td><b>'+esc(s.name)+'</b></td><td>'+esc(s.rankS||'—')+' / '+esc(s.rankM||'—')+'</td>'+
-      '<td>'+yen(a)+'</td><td>'+yen(a*12)+'</td><td>'+yen(e.amount)+'</td>'+
-      '<td style="color:var(--gold);font-weight:800">'+yen(a*12+e.amount*2)+'</td></tr>';}).join('')+
+      '<td>'+yen(a)+'</td><td>'+yen(a*12)+'</td><td>'+yen(amt)+'</td>'+
+      '<td style="color:var(--gold);font-weight:800">'+yen(a*12+amt*2)+'</td></tr>';}).join('')+
    '</table></div></div>'+
 
    '<div class="card" style="margin-top:12px"><div class="hd"><div><div class="eyebrow">SPOT REWARD</div><h2>スポット報酬（仮）</h2></div></div>'+
@@ -1643,6 +1732,9 @@ function adPool(h){
    '<div class="tiny" style="margin-top:8px">スポット報酬は、評価者が承認した時点で該当します。'+
    '同一原因・同一成果への重複支給は行いません。支給は会社の正式承認後です。</div></div>';
   $('#poolsave').onclick=async()=>{ c.pool=c.pool||{}; c.pool.annual=+$('#poolv').value||0;
+    c.pool.periodShare=clamp((+$('#poolshare').value||0)/100,0,1);
+    c.pool.autoAdjust=$('#pooladj').value==='1';
+    c.pool.linkProfit=$('#poollink').value==='1';
     await saveMaster('config'); toast('保存しました','ok'); viewAdmin($('#view')); };
   $('#spsave').onclick=async()=>{ c.spot=c.spot||{};
     $$('[data-sp]').forEach(i=>c.spot[i.dataset.sp]=+i.value||0);
@@ -1838,7 +1930,7 @@ const SHEETS = {
         専門職ランク:s.rankS||'', マネジメントランク:s.rankM||'',
         役割手当月額:allowanceOf(s.id),
         今期BP:per?bpOf(s.id,per.id):0,
-        総合評価:e?e.total:'', 賞与試算:e?e.amount:'',
+        総合評価:e?e.total:'', 賞与試算:e?payFinal(s.id,per.id).amount:'',
         担当割合:s.workRatio==null?100:s.workRatio,
         状態:s.active===false?'停止':'利用中',
         評価者:s.isEvaluator?'○':'' };
@@ -1881,8 +1973,10 @@ const SHEETS = {
         e.rows.forEach(r=>{ o[(lab[r.k]||r.k)+'_目標BP']=r.target;
           o[(lab[r.k]||r.k)+'_実績BP']=r.got; o[(lab[r.k]||r.k)+'_点']=r.score; });
         o.総合評価=e.total; o.標準支給額=e.std; o.業績係数=e.coef; o.担当割合=Math.round(e.ratio*100);
-        o.役割手当月額=allowanceOf(s.id); o.賞与試算額=e.amount;
-        o.年間合計=allowanceOf(s.id)*12+e.amount*2;
+        o.原資調整係数=Math.round(payFinal(s.id,per.id).coef*1000)/1000;
+        const fa=payFinal(s.id,per.id).amount;
+        o.役割手当月額=allowanceOf(s.id); o.賞与試算額=fa;
+        o.年間合計=allowanceOf(s.id)*12+fa*2;
         return o; });
     }},
   skills:{ name:'スキルマスター', label:'スキルマスター',
@@ -2040,7 +2134,8 @@ function viewGM(v){
   const sort=St.gmSort;
   const scored=act.map(s=>{
     const X=xpOf(s.id), L=lvFromXP(X), e=per?evaluate(s.id,per.id):null;
-    return {s,X,L,e,cert:certifiedCount(s.id,3),bp:per?bpOf(s.id,per.id):0,pend:gmPending(s.id)};
+    const pay=per?payFinal(s.id,per.id).amount:0;
+    return {s,X,L,e,pay,cert:certifiedCount(s.id,3),bp:per?bpOf(s.id,per.id):0,pend:gmPending(s.id)};
   });
   scored.sort((a,b)=>{
     if(sort==='level') return b.L.lv-a.L.lv;
@@ -2127,7 +2222,7 @@ function gmCard(x,per){
    '<div class="pcfoot">'+
      '<div><div class="tiny">今期BP</div><b>'+num(x.bp)+'</b></div>'+
      '<div style="text-align:right"><div class="tiny">賞与試算</div>'+
-     '<b style="color:var(--gold)">'+yen(x.e?x.e.amount:0)+'</b></div>'+
+     '<b style="color:var(--gold)">'+yen(x.pay||0)+'</b></div>'+
    '</div></div>';
 }
 
@@ -2198,7 +2293,7 @@ function openGMStaff(sid){
      '<div class="row" style="margin-top:10px"><div style="flex:1"><div class="tiny">総合</div>'+
        '<b style="font-size:19px">'+e.total+' 点</b></div>'+
        '<div style="text-align:right"><div class="tiny">賞与試算</div>'+
-       '<div class="bigmoney" style="font-size:24px">'+yen(e.amount)+'</div></div></div>':'')+
+       '<div class="bigmoney" style="font-size:24px">'+yen(payFinal(s.id,per.id).amount)+'</div></div></div>':'')+
 
    '<div class="sect">分野別の到達</div>'+
    cats.map(c=>'<div class="bfield"><div class="lb">'+esc(c.c.name)+'<em>'+c.n+' / '+c.t+'</em>'+
@@ -2265,19 +2360,26 @@ function openGMStaff(sid){
 async function gmConfirmBonus(){
   const per=curPeriod();
   if(!per) return toast('評価期間がありません','bad');
-  const act=St.staff.filter(s=>s.active!==false&&s.payTarget!==false);
-  const rows=act.map(s=>({s,e:evaluate(s.id,per.id)}));
-  const total=rows.reduce((a,b)=>a+b.e.amount,0);
+  const adj=payAdjust(per.id);
+  const rows=adj.rows;
+  const total=adj.total;
   const u=poolUsage();
   const body=
    '<div class="muted" style="font-size:12.5px">'+esc(per.name)+' の賞与試算を確定し、記録として保存します。'+
    '保存後も金額は再計算できます。実際の支給は会社の正式承認が必要です。</div>'+
-   '<div class="scroll" style="margin-top:12px"><table><tr><th>スタッフ</th><th>総合</th><th>標準額</th><th>試算額</th></tr>'+
+   '<div class="scroll" style="margin-top:12px"><table><tr><th>スタッフ</th><th>総合</th><th>標準額</th>'+
+   (adj.on?'<th>評価どおり</th>':'')+'<th>支給額</th></tr>'+
    rows.map(r=>'<tr><td><b>'+esc(r.s.name)+'</b></td><td>'+r.e.total+'</td><td>'+yen(r.e.std)+'</td>'+
-     '<td style="color:var(--gold);font-weight:800">'+yen(r.e.amount)+'</td></tr>').join('')+
-   '<tr><td colspan="3" style="text-align:right">合計</td>'+
+     (adj.on?'<td class="muted">'+yen(r.e.amount)+'</td>':'')+
+     '<td style="color:var(--gold);font-weight:800">'+yen(r.amount)+'</td></tr>').join('')+
+   '<tr><td colspan="'+(adj.on?4:3)+'" style="text-align:right">合計</td>'+
    '<td style="color:var(--gold);font-weight:900">'+yen(total)+'</td></tr></table></div>'+
-   '<div class="kv" style="margin-top:12px"><span>年間原資</span><b>'+yen(u.pool)+'</b></div>'+
+   (adj.on?'<div class="card tight" style="margin-top:10px;border-color:rgba(252,211,77,.35)">'+
+     '<b style="font-size:12.5px;color:#fcd34d">原資に収めるため調整係数 '+adj.coef.toFixed(3)+' 倍を全員にかけています</b>'+
+     '<div class="tiny" style="margin-top:4px">評価どおりの合計 '+yen(adj.raw)+' が、この期に使える原資 '+yen(adj.cap)+
+     ' を超えています。'+esc(adj.capLabel||'')+'</div></div>'
+    :'<div class="kv" style="margin-top:10px"><span>この期に使える原資</span><b>'+yen(adj.cap)+'</b></div>')+
+   '<div class="kv"><span>年間原資（育成予算）</span><b>'+yen(u.pool)+'</b></div>'+
    '<div class="kv"><span>この確定を含めた年間見込み</span><b style="color:'+(u.rest<0?'#fca5a5':'inherit')+'">'+yen(u.used)+'</b></div>'+
    '<div class="row" style="margin-top:14px"><button class="btn pri" id="bcok" style="flex:1">確定して保存する</button>'+
    (window.Sheets&&Sheets.enabled()?'<button class="btn gold" id="bcsheet">確定してシートにも書き出す</button>':'')+'</div>';
@@ -2288,7 +2390,9 @@ async function gmConfirmBonus(){
         for(const r of rows){
           await docSet(PATH.PAYROLL+'/'+per.id+'_'+r.s.id,{
             id:per.id+'_'+r.s.id, periodId:per.id, staffId:r.s.id, staffName:r.s.name,
-            total:r.e.total, std:r.e.std, coef:r.e.coef, ratio:r.e.ratio, amount:r.e.amount,
+            total:r.e.total, std:r.e.std, coef:r.e.coef, ratio:r.e.ratio,
+            rawAmount:r.e.amount, poolCoef:Math.round(adj.coef*10000)/10000, amount:r.amount,
+            poolCap:adj.cap, poolSrc:adj.capSrc,
             allowanceMonthly:allowanceOf(r.s.id),
             rows:r.e.rows.map(x=>({cat:x.k,target:x.target,got:x.got,score:x.score})),
             confirmedAt:new Date().toISOString(), confirmedBy:St.uid, mode:(St.M.config||{}).mode||'trial'
@@ -2386,6 +2490,19 @@ function renderLogin(){
   $('#lgpass').addEventListener('keydown',ev=>{ if(ev.key==='Enter') $('#lgin').click(); });
 }
 
+/* ============ 経営管理モジュールへの橋渡し ============ */
+window.AQQ = {
+  $:$, $$:$$, esc:esc, uid:uid, yen:yen, num:num, stars:stars, clamp:clamp, todayISO:todayISO,
+  toast:toast, fx:fx, openModal:openModal, closeModal:closeModal, icon:icon,
+  docGet:docGet, docSet:docSet, docDel:docDel, colGet:colGet, audit:audit,
+  saveMaster:saveMaster, toCSV:toCSV, parseCSV:parseCSV, download:download,
+  curPeriod:curPeriod, evaluate:evaluate, bpOf:bpOf, xpOf:xpOf, lvFromXP:lvFromXP,
+  allowanceOf:allowanceOf, certifiedCount:certifiedCount, grantPoints:grantPoints,
+  BPCAT:BPCAT, PATH:PATH,
+  state:function(){ return St; },
+  render:function(){ render(); }
+};
+
 /* ============ 起動 ============ */
 async function boot(){
   try{
@@ -2400,6 +2517,7 @@ async function boot(){
     await loadAll();
     if(window.Sheets) Sheets.configure((St.M.config||{}).sheets||{});
     if(!ok){ renderSetup(St.isAdmin || St.mode==='local'); return; }
+    if(window.Keiei){ try{ await Keiei.load(); Keiei.startAuto(); }catch(e){ console.warn('keiei',e); } }
     St.ready=true;
     if(localStorage.getItem('acq_pinon')==='1') St.locked=true;
     render();
