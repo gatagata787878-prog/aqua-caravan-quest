@@ -70,6 +70,21 @@ service cloud.firestore {
     match /reports/{docId} { allow read: if signedIn(); allow write: if signedIn(); }
     match /thanks/{docId}  { allow read: if signedIn(); allow write: if signedIn(); }
 
+    // 経営管理
+    // 案件（スプレッドシートからの取り込み）と同期ログは管理者だけが書ける
+    match /cases/{docId} { allow read: if signedIn(); allow write: if isAdmin(); }
+    match /sync/{docId}  { allow read: if signedIn(); allow write: if isAdmin(); }
+    // 経費はスタッフが登録でき、承認は管理者だけ（承認済みを本人が書き換えられない）
+    match /exp/{docId} {
+      allow read:   if signedIn();
+      allow create: if signedIn();
+      allow update, delete: if isAdmin()
+        || ( signedIn()
+             && resource.data.byUid == request.auth.uid
+             && resource.data.status != 'approved'
+             && request.resource.data.status != 'approved' );
+    }
+
     // 操作履歴 … 追記のみ。書き換え・削除は管理者だけ
     match /audit/{docId} {
       allow read:   if signedIn();
