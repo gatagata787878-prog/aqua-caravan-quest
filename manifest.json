@@ -1,0 +1,16 @@
+{
+  "name": "AQUA CARAVAN QUEST",
+  "short_name": "AQ QUEST",
+  "description": "アクアリンク株式会社 移動水族館事業部 人材育成・評価・組織マネジメントシステム",
+  "lang": "ja",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#061024",
+  "theme_color": "#061024",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}

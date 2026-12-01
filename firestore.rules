@@ -1,0 +1,85 @@
+rules_version = '2';
+
+// ============================================================
+//  AQUA CARAVAN QUEST  Firestore セキュリティルール
+//  Firebase コンソール → Firestore Database → ルール に貼り付けて「公開」
+//
+//  考え方
+//   ・ログインしていない人は一切読めない
+//   ・マスター、スタッフ台帳、正式認定、XP/BP台帳、評価期間は管理者だけが書ける
+//   ・スタッフは「申請」「報告」「感謝」だけを書ける
+//   ・したがって、スタッフ権限では自分のXP・BP・認定を書き込めない
+//   ・賞与の確定データは管理者だけが読める
+// ============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+    function isAdmin() {
+      return signedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+    function notSetUpYet() {
+      return !exists(/databases/$(database)/documents/m/config);
+    }
+
+    // 管理者リスト
+    // 初回セットアップを実行した人だけが自分を登録できる。
+    // マスター投入後は、既存の管理者しか追加・削除できない。
+    match /admins/{uid} {
+      allow read:   if signedIn();
+      allow create: if signedIn() && request.auth.uid == uid && notSetUpYet();
+      allow write:  if isAdmin();
+      allow delete: if isAdmin();
+    }
+
+    // マスター（スキル200項目・クエスト・ランク・称号・マニュアル・配点）
+    match /m/{docId} {
+      allow read:  if signedIn();
+      allow write: if isAdmin() || notSetUpYet();
+    }
+
+    // スタッフ台帳
+    // 管理者が作成・編集する。
+    // ただし、まだ誰とも紐づいていないスタッフ行に限り、
+    // 本人が「自分のアカウントID」を一度だけ書き込める（招待の受け取り）。
+    match /staff/{docId} {
+      allow read:   if signedIn();
+      allow create: if isAdmin();
+      allow delete: if isAdmin();
+      allow update: if isAdmin()
+        || ( signedIn()
+             && resource.data.userId == ''
+             && request.resource.data.userId == request.auth.uid
+             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['userId']) );
+    }
+
+    // 正式認定・XP台帳・BP台帳・評価期間 … 管理者（評価者）だけが書ける
+    match /evals/{docId}   { allow read: if signedIn(); allow write: if isAdmin(); }
+    match /xp/{docId}      { allow read: if signedIn(); allow write: if isAdmin(); }
+    match /bp/{docId}      { allow read: if signedIn(); allow write: if isAdmin(); }
+    match /periods/{docId} { allow read: if signedIn(); allow write: if isAdmin(); }
+
+    // 賞与の確定データ … 管理者だけが読み書きできる
+    match /payroll/{docId} { allow read, write: if isAdmin(); }
+
+    // 認定申請・気づき報告・感謝 … ログイン済みのスタッフが書ける
+    match /apps/{docId}    { allow read: if signedIn(); allow write: if signedIn(); }
+    match /reports/{docId} { allow read: if signedIn(); allow write: if signedIn(); }
+    match /thanks/{docId}  { allow read: if signedIn(); allow write: if signedIn(); }
+
+    // 操作履歴 … 追記のみ。書き換え・削除は管理者だけ
+    match /audit/{docId} {
+      allow read:   if signedIn();
+      allow create: if signedIn();
+      allow update, delete: if isAdmin();
+    }
+
+    // 上記以外は禁止
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
