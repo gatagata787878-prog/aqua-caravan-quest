@@ -8,18 +8,14 @@
       <stop offset="0" stop-color="#0e7490" stop-opacity="0.75"/>
       <stop offset="1" stop-color="#0e7490" stop-opacity="0"/>
     </radialGradient>
-    <linearGradient id="gold" x1="0" y1="0" x2="0.3" y2="1">
-      <stop offset="0" stop-color="#fde68a"/>
-      <stop offset="0.55" stop-color="#f5c04a"/>
-      <stop offset="1" stop-color="#d79a22"/>
-    </linearGradient>
   </defs>
 
   <rect width="512" height="512" fill="url(#bg)"/>
   <rect width="512" height="512" fill="url(#glow)"/>
 
-  <g transform="translate(256 206) scale(0.86) translate(-256 -206)">
-    <path fill="url(#gold)" d="
+  <g transform="translate(256 206) scale(0.86) translate(-256 -206)"
+     fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path stroke="#f5c04a" stroke-width="11" d="
       M 440 213
       C 406 175, 352 160, 298 165
       L 270 168
@@ -31,21 +27,22 @@
       C 92 226, 86 248, 82 268
       C 100 248, 116 232, 134 222
       C 158 231, 182 237, 204 240
-      C 212 256, 222 270, 232 280
-      C 238 266, 241 252, 242 242
+      C 213 254, 222 266, 231 275
+      C 237 262, 240 250, 241 242
       C 276 246, 312 248, 348 245
       C 388 240, 420 230, 440 213 Z"/>
-    <path fill="url(#gold)" d="
-      M 340 246
-      C 318 274, 290 297, 256 311
-      C 273 288, 287 263, 297 244
-      C 312 246, 327 247, 340 246 Z"/>
-    <g stroke="#0b2246" stroke-width="5" stroke-linecap="round" opacity="0.6" fill="none">
-      <path d="M 354 197 C 352 209, 352 219, 354 229"/>
-      <path d="M 368 195 C 366 207, 366 218, 368 228"/>
-      <path d="M 382 194 C 380 206, 380 216, 382 226"/>
+    <path stroke="#f5c04a" stroke-width="11" d="
+      M 297 244
+      C 287 263, 273 288, 256 311
+      C 290 297, 318 274, 340 246"/>
+    <path stroke="#fde68a" stroke-width="6" opacity="0.75" d="
+      M 176 212 C 222 218, 272 222, 326 223"/>
+    <g stroke="#fde68a" stroke-width="6" opacity="0.8">
+      <path d="M 352 196 C 350 208, 350 219, 352 230"/>
+      <path d="M 368 194 C 366 206, 366 217, 368 228"/>
+      <path d="M 384 193 C 382 205, 382 215, 384 226"/>
     </g>
-    <circle cx="406" cy="204" r="8" fill="#0b2246"/>
+    <circle cx="408" cy="204" r="7" fill="#fde68a" stroke="none"/>
   </g>
 
   <g fill="none" stroke-linecap="round">

@@ -261,7 +261,9 @@ gas/Code.gs           ★スプレッドシートに貼り付けるスクリプ�
 data/seed.js          初期マスターデータ（スキル200項目ほか）
 firestore.rules       Firebase のセキュリティルール（貼り付け用）
 manifest.json         ホーム画面に追加するための設定
-icon.png / icon-192.png   アイコン
+icon.png / icon-192.png   アイコン（サメ）
+icon.svg              アイコンの元データ（線画のサメ）。描き変えたいときはここを編集します
+icon-small.svg        小さいサイズ用に線を太くした版。icon-192.png はこちらから書き出しています
 .nojekyll             GitHub Pages の処理を素通しにする（消さないでください）
 ```
 
